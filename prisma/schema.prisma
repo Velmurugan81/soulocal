@@ -1,0 +1,318 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  VENDOR
+  DRIVER
+  ADMIN
+}
+
+enum DriverStatus {
+  OFFLINE
+  ONLINE
+  BUSY
+}
+
+enum OrderStatus {
+  ORDER_PLACED
+  VENDOR_ACCEPTED
+  PREPARING
+  READY_FOR_PICKUP
+  DRIVER_ASSIGNED
+  PICKED_UP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum DeliveryStatus {
+  DRIVER_ASSIGNED
+  DRIVER_ACCEPTED
+  GOING_TO_VENDOR
+  ARRIVED_AT_VENDOR
+  PICKED_UP
+  GOING_TO_CUSTOMER
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  COD
+  ONLINE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  REFUNDED
+  FAILED
+}
+
+model User {
+  id           String           @id @default(uuid())
+  email        String           @unique
+  phone        String?          @unique
+  passwordHash String
+  role         Role             @default(CUSTOMER)
+  name         String
+  avatarUrl    String?
+  isActive     Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  customerProfile CustomerProfile?
+  vendor          Vendor?
+  driverProfile   DriverProfile?
+  cartItems       CartItem[]
+  notifications   Notification[]
+
+  @@index([email])
+  @@index([phone])
+}
+
+model CustomerProfile {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  defaultAddress String?
+  lat            Float?   @default(13.0827)
+  lng            Float?   @default(80.2707)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  orders         Order[]
+}
+
+model DeliveryZone {
+  id                  String   @id @default(uuid())
+  name                String   @unique
+  city                String   @default("Chennai")
+  code                String   @unique
+  polygonsJson        String?  // GeoJSON coordinates representation
+  fallbackTimeMinutes Int      @default(15)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  vendors             Vendor[]
+  driverProfiles      DriverProfile[]
+  orders              Order[]
+  deliveries          Delivery[]
+}
+
+model Vendor {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storeName   String
+  slug        String   @unique
+  description String?
+  logo        String?
+  banner      String?
+  address     String
+  lat         Float    @default(13.0827)
+  lng         Float    @default(80.2707)
+  zoneId      String?
+  zone        DeliveryZone? @relation(fields: [zoneId], references: [id])
+  rating      Float    @default(4.8)
+  isApproved  Boolean  @default(true)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products    Product[]
+  orders      Order[]
+}
+
+model ProductCategory {
+  id          String    @id @default(uuid())
+  name        String    @unique
+  slug        String    @unique
+  description String?
+  image       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  products    Product[]
+}
+
+model Product {
+  id          String          @id @default(uuid())
+  vendorId    String
+  vendor      Vendor          @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  categoryId  String
+  category    ProductCategory @relation(fields: [categoryId], references: [id])
+  name        String
+  description String
+  price       Float
+  discount    Float           @default(0)
+  finalPrice  Float
+  stock       Int             @default(50)
+  unit        String          @default("unit")
+  images      String          // JSON string array of image URLs
+  isAvailable Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  inventory   Inventory?
+  cartItems   CartItem[]
+
+  @@index([vendorId])
+  @@index([categoryId])
+}
+
+model Inventory {
+  id                 String   @id @default(uuid())
+  productId          String   @unique
+  product            Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity           Int      @default(50)
+  lowStockThreshold  Int      @default(10)
+  updatedAt          DateTime @updatedAt
+}
+
+model CartItem {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, productId])
+}
+
+model DriverProfile {
+  id             String       @id @default(uuid())
+  userId         String       @unique
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vehicleType    String       @default("Scooter")
+  vehicleNumber  String
+  licenseNumber  String
+  status         DriverStatus @default(OFFLINE)
+  zoneId         String?
+  zone           DeliveryZone? @relation(fields: [zoneId], references: [id])
+  currentLat     Float        @default(13.0827)
+  currentLng     Float        @default(80.2707)
+  totalDeliveries Int         @default(0)
+  rating         Float        @default(4.9)
+  isApproved     Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  deliveries     Delivery[]
+  orders         Order[]
+}
+
+model Order {
+  id                    String        @id @default(uuid())
+  orderNumber           String        @unique
+  customerId            String
+  customer              CustomerProfile @relation(fields: [customerId], references: [id])
+  vendorId              String
+  vendor                Vendor        @relation(fields: [vendorId], references: [id])
+  driverId              String?
+  driver                DriverProfile? @relation(fields: [driverId], references: [id])
+  status                OrderStatus   @default(ORDER_PLACED)
+  subtotal              Float
+  deliveryFee           Float         @default(30.0)
+  discount              Float         @default(0.0)
+  total                 Float
+  paymentMethod         PaymentMethod @default(COD)
+  paymentStatus         PaymentStatus @default(PENDING)
+  deliveryAddress       String
+  deliveryZoneId        String?
+  deliveryZone          DeliveryZone? @relation(fields: [deliveryZoneId], references: [id])
+  customerPhone         String
+  notes                 String?
+  estimatedDeliveryTime DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  items                 OrderItem[]
+  statusHistory         OrderStatusHistory[]
+  delivery              Delivery?
+  payments              Payment[]
+
+  @@index([customerId])
+  @@index([vendorId])
+  @@index([driverId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id          String   @id @default(uuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  productName String
+  unitPrice   Float    // Price snapshot at purchase time
+  quantity    Int
+  totalPrice  Float
+}
+
+model OrderStatusHistory {
+  id        String      @id @default(uuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    OrderStatus
+  changedBy String      // Role or userId who initiated status change
+  timestamp DateTime    @default(now())
+  notes     String?
+}
+
+model Delivery {
+  id              String         @id @default(uuid())
+  orderId         String         @unique
+  order           Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  driverId        String?
+  driver          DriverProfile? @relation(fields: [driverId], references: [id])
+  status          DeliveryStatus @default(DRIVER_ASSIGNED)
+  pickupLat       Float
+  pickupLng       Float
+  dropoffLat      Float
+  dropoffLng      Float
+  zoneId          String?
+  zone            DeliveryZone?  @relation(fields: [zoneId], references: [id])
+  assignedAt      DateTime       @default(now())
+  acceptedAt      DateTime?
+  pickedUpAt      DateTime?
+  deliveredAt     DateTime?
+  distanceKm      Float          @default(3.5)
+  durationMinutes Int            @default(18)
+
+  @@index([driverId])
+  @@index([status])
+  @@index([zoneId])
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  orderId       String
+  order         Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  amount        Float
+  status        PaymentStatus @default(PENDING)
+  method        PaymentMethod @default(COD)
+  transactionId String?
+  createdAt     DateTime      @default(now())
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   @default("INFO") // INFO, ORDER, DELIVERY, SYSTEM
+  isRead    Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now())
+}
